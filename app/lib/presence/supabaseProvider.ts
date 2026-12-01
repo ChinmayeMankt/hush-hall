@@ -38,6 +38,9 @@ export class SupabasePresence implements PresenceProvider {
   private me: Member | null = null; // my latest state
   private chan: RealtimeChannel | null = null; // presence channel
   private inbox: RealtimeChannel | null = null; // my requests/answers channel
+  private nods: RealtimeChannel | null = null; // silent nods: broadcast on its own private channel, so the presence channel never depends on it
+  private nodsLive = false; // true while the nods channel is connected (needs migration 0008)
+  private nodCbs = new Set<(fromId: string) => void>(); // listeners for nods addressed to me
   private members: Member[] = []; // last computed list (others only)
   private profiles = new Map<string, { p: Pub; at: number }>(); // id -> public profile (+ when fetched)
   private blocked = new Set<string>(); // people I blocked
@@ -88,6 +91,16 @@ export class SupabasePresence implements PresenceProvider {
           if (status === "SUBSCRIBED") { this.track(); this.schedule(); return; } // announce myself and read the desks now
           if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") { console.warn("Hush Hall: live hall channel not connected (desks still update from the database)", status, err?.message ?? ""); sb.realtime.setAuth().catch(() => {}); } // say why in the console; refresh the token for the automatic retry
         });
+        // Silent nods: a separate private broadcast channel (policies in migration 0008). If it can't
+        // connect, only nods are unavailable; desks, presence and walking are untouched.
+        const nods = sb.channel(`nods:${hallId}`, { config: { private: true, broadcast: { self: false } } }); // my own nods don't echo back
+        nods.on("broadcast", { event: "nod" }, ({ payload }) => { // a nod went out in this hall
+          const p = payload as { from?: string; to?: string }; // { from, to }
+          if (!this.me || p.to !== this.me.id || !p.from || this.blocked.has(p.from)) return; // not for me, or from someone I blocked
+          this.nodCbs.forEach((cb) => cb(p.from!)); // tell the hall
+        });
+        nods.subscribe((status) => { this.nodsLive = status === "SUBSCRIBED"; }); // connected or not (quietly)
+        this.nods = nods; // keep it to send and to leave
       });
     this.inbox = sb.channel(`inbox:${me.id}`) // Postgres Changes for rows that involve me (RLS filters them)
       .on("postgres_changes", { event: "INSERT", schema: "public", table: "join_requests", filter: `to_id=eq.${me.id}` }, (e) => this.gotRequest(e.new as ReqRow)) // a note for me
@@ -123,6 +136,7 @@ export class SupabasePresence implements PresenceProvider {
     const sb = this.chan || this.inbox ? supabase() : null; // only if joined
     if (this.chan) { this.chan.untrack().catch(() => {}); sb!.removeChannel(this.chan); } // gone from presence
     if (this.inbox) sb!.removeChannel(this.inbox); // stop notes
+    if (this.nods) { supabase().removeChannel(this.nods); this.nods = null; this.nodsLive = false; } // stop nods
     this.chan = null; this.inbox = null; // forget
     if (this.timer) clearInterval(this.timer); // stop refresh
     if (this.pending) clearTimeout(this.pending); // and any queued one
@@ -149,6 +163,19 @@ export class SupabasePresence implements PresenceProvider {
     const { data, error } = await supabase().rpc("respond_join_request", { p_id: req.id, p_accept: accepted }); // server decides the room
     if (error) return null; // e.g. sender left, or can't use rooms right now
     return { requestId: req.id, fromId: this.me?.id ?? "", toId: req.from.id, accepted, roomId: (data as string | null) ?? undefined }; // outcome
+  }
+
+  // Send a silent nod to someone in this hall. False when nods aren't available (channel not connected).
+  async nod(toId: string): Promise<boolean> {
+    if (!this.nods || !this.nodsLive || !this.me) return false; // not connected (e.g. migration 0008 not run yet)
+    const r = await this.nods.send({ type: "broadcast", event: "nod", payload: { from: this.me.id, to: toId } }).catch(() => "error"); // one small message
+    return r === "ok"; // delivered to the channel
+  }
+
+  // Listen for nods addressed to me.
+  onNod(cb: (fromId: string) => void): Unsubscribe {
+    this.nodCbs.add(cb); // register
+    return () => { this.nodCbs.delete(cb); }; // unsubscribe handle
   }
 
   onRequest(cb: (r: JoinRequest) => void): Unsubscribe {

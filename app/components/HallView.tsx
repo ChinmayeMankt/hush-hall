@@ -8,10 +8,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"; // React hooks
 import Desk from "./Desk"; // one desk tile
 import { ambientMembers, ambientTarget } from "@/lib/ambientStudents"; // labeled, scripted study companions
-import { BreakCard, CompanionCard, DeskCard, RecapDialog, SitDialog, FloorDialog, WardrobeDialog } from "./Dialogs"; // paper dialogs
+import { BreakCard, CompanionCard, DeskCard, FocusReceipt, RecapDialog, SitDialog, FloorDialog, WardrobeDialog } from "./Dialogs"; // paper dialogs
+import { SprintPill } from "./SprintPill"; // daily Silent Sprint time
+import { downloadReceipt } from "@/lib/receiptCard"; // shareable 1080x1350 focus card
+import { MILESTONES, loadStreak, recordFocusSession, unlockedTops, type Streak } from "@/lib/streak"; // finished blocks, study-day runs, quiet unlocks
 import { Tip } from "./Tip"; // short hover/focus explanations
 import { WelcomeBanner } from "./WelcomeBanner"; // one dismissible line for first-time visitors
-import { nearestFreeDesk } from "@/lib/nearDesk"; // closest vacant desk to another desk
+import { nearestFreeDesk, isDeskLabel } from "@/lib/nearDesk"; // closest vacant desk to another desk
 import { NotesDialog } from "./NotesDialog"; // private desk notes
 import { StatsDialog } from "./StatsDialog"; // today / this-week hours
 import { TimetableDialog } from "./TimetableDialog"; // private weekly plan
@@ -88,6 +91,8 @@ export default function HallView({ hallId, home = false }: { hallId: string; hom
 
   // ---- hall state ----
   const [others, setOthers] = useState<Member[]>([]); // real people in other tabs
+  const othersRef = useRef<Member[]>([]); // latest list, for callbacks
+  othersRef.current = others; // keep it current every render
   const [blocked, setBlocked] = useState<Set<string>>(new Set()); // locally blocked ids (incl. demos)
   const [usual, setUsual] = useState<string | null>(null); // my returning seat here
 
@@ -95,6 +100,14 @@ export default function HallView({ hallId, home = false }: { hallId: string; hom
   const [sitAt, setSitAt] = useState<string | null>(null); // desk whose sit dialog is open
   const [cardFor, setCardFor] = useState<Member | null>(null); // desk card being viewed
   const [companionFor, setCompanionFor] = useState<Member | null>(null); // AI companion card being viewed
+  const [streak, setStreak] = useState<Streak | null>(null); // finished focus blocks and study-day runs
+  const [receipt, setReceipt] = useState<{ minutes: number; topic: string; nods: number; date: Date; note: string | null } | null>(null); // focus-block receipt being shown
+  const [nods, setNods] = useState(0); // silent nods sent + received since I sat down
+  const nodsRef = useRef(0); // same count, readable inside timers and presence callbacks
+  nodsRef.current = nods; // keep it current every render
+  const nodSentAt = useRef(new Map<string, number>()); // person id -> when I last nodded at them (one nod a minute each)
+  const [nearFrom, setNearFrom] = useState<string | null>(null); // invite link: the friend's desk (?near=A2)
+  const [nearPick, setNearPick] = useState<string | null>(null); // the free desk suggested next to them
   const [recapOpen, setRecapOpen] = useState(false); // recap dialog
   const [breakHidden, setBreakHidden] = useState(false); // user dismissed the break card
   const [inbox, setInbox] = useState<JoinRequest[]>([]); // requests shown now
@@ -185,6 +198,10 @@ export default function HallView({ hallId, home = false }: { hallId: string; hom
     setWantDesk(q.get("desk")); // ?desk=B3 (or "any") after the nickname step: open the sit step once the hall has loaded
     const th = q.get("then"); // ?then=walk|wardrobe|desk after the nickname step
     setWantThen(th === "walk" || th === "wardrobe" || th === "desk" ? th : null); // only the known actions
+    const near = (q.get("near") ?? "").toUpperCase(); // invite link: the friend's desk (?near=A2)
+    const toHall = hallById(q.get("hall") ?? ""); // the hall the friend is in (&hall=)
+    if (isDeskLabel(near) && toHall && toHall.id !== hallId && !toHall.comingSoon) { window.location.replace(`/hall/${toHall.id}?near=${near}`); return; } // friend is in another open hall: go there
+    if (isDeskLabel(near)) setNearFrom(near); // pick a desk next to them once the hall has loaded
     if (q.get("deleted") === "1") window.setTimeout(() => say("Your account and its data have been deleted."), 600); // after "Delete account", say it plainly once
     const mq = window.matchMedia("(prefers-reduced-motion: reduce)"); // OS motion setting
     setReduced(prefersReducedMotion()); // initial value
@@ -202,6 +219,14 @@ export default function HallView({ hallId, home = false }: { hallId: string; hom
       if (!isMusicKind(ambient)) stopAmbient(); // only stop rain/noise when this view goes away
     };
   }, [ambient]);
+
+  // My finished blocks and study-day runs (database when available, else this device).
+  const profileId = profile?.id ?? null; // stable dependency
+  useEffect(() => {
+    let live = true; // ignore late results
+    loadStreak(profileId).then((s) => { if (live) setStreak(s); }); // quietly
+    return () => { live = false; }; // cleanup
+  }, [profileId]);
 
   // Load the saved timer sound for this device.
   useEffect(() => { setAlertSound(getAlertSound()); }, []);
@@ -276,10 +301,16 @@ export default function HallView({ hallId, home = false }: { hallId: string; hom
         say("Request accepted. You’re in a small study room now."); // quiet confirmation
       } else say("They’d rather study solo right now. No worries."); // declined, gently
     });
+    const offNod = presence.onNod?.((fromId) => { // someone nodded at me
+      setNods((n) => n + 1); // counts toward this sitting's receipt
+      if (phaseRef.current === "focus") return; // never interrupt focus: the count is enough
+      const who = othersRef.current.find((m) => m.id === fromId)?.name ?? "Someone"; // their nickname
+      say(`${who} nodded at you.`); // one quiet line
+    }) ?? (() => {}); // providers without nods: nothing to undo
     const bye = () => presence.leave(); // tell others when the tab closes
     window.addEventListener("pagehide", bye); // fires on close and navigation
     return () => {
-      offMembers(); offReq(); offRes(); // unsubscribe
+      offMembers(); offReq(); offRes(); offNod(); // unsubscribe
       window.removeEventListener("pagehide", bye); // stop listening
       presence.leave(); // leave the hall
       joined.current = false; // allow re-join (React strict mode remount)
@@ -423,15 +454,23 @@ export default function HallView({ hallId, home = false }: { hallId: string; hom
   useEffect(() => {
     if (!phaseEndsAt || now < phaseEndsAt) return; // still running
     if (phase === "focus") {
-      bankFocus(); // save focus time
+      const add = bankFocus(); // save focus time (virtual ms in demo speed)
       playAlert(); // timer sound (the student's pick; ping by default)
       startPhase("break", plan.b); // gentle break
+      const done = { minutes: Math.round(add / 60000), topic, nods: nodsRef.current, date: new Date(), note: null as string | null }; // what the receipt shows
+      setReceipt(done); // show the receipt now
+      const before = streak; // milestones reached before this block
+      recordFocusSession(profile?.id ?? null).then((s) => { // count it (database, else this device)
+        setStreak(s); // new numbers
+        const fresh = MILESTONES.find((m) => m.reached(s) && !(before && m.reached(before))); // a colour earned just now
+        if (fresh) setReceipt((r) => (r ? { ...r, note: `New outfit colour unlocked: ${fresh.label}. It’s in your Wardrobe.` } : r)); // one quiet line on the receipt
+      });
     } else if (phase === "break") {
       playAlert(); // timer sound
       setPhase("idle"); // wait for the student to choose the next round
       setPhaseEndsAt(null); // no countdown while idle
     }
-  }, [now, phaseEndsAt, phase, plan.b, bankFocus, startPhase]);
+  }, [now, phaseEndsAt, phase, plan.b, bankFocus, startPhase]); // eslint-disable-line react-hooks/exhaustive-deps -- topic/streak/profile are read at the moment the block ends
 
   // Release held requests once focus ends (break or idle).
   useEffect(() => {
@@ -521,6 +560,47 @@ export default function HallView({ hallId, home = false }: { hallId: string; hom
     return () => clearTimeout(t); // re-run if things change before it fires
   }, [wantDesk, profile, seat, usual, say]);
 
+  // Invite link (?near=A2): once the hall has had a moment to load, pick the
+  // closest free desk to the friend (same row first) and highlight it.
+  useEffect(() => {
+    if (!nearFrom || !profile || seat) return; // no invite, not ready, or already seated
+    const t = window.setTimeout(() => {
+      const map = seatMapRef.current; // who sits where now
+      const pick = nearestFreeDesk(nearFrom, (s) => !map.has(s)) ?? nearestFreeDesk(nearFrom, (s) => !!map.get(s)?.isAmbient); // an empty desk, else a companion's (they make way)
+      setNearPick(pick); // highlight it (null = hall full)
+      window.history.replaceState(null, "", window.location.pathname); // tidy the address bar so a reload doesn't repeat it
+    }, 1200); // setting: give presence ~1 s to show who is seated
+    return () => clearTimeout(t); // re-run if things change first
+  }, [nearFrom, profile, seat]);
+
+  // Copy a "sit next to me" link for my desk (works on previews too: uses this site's own address).
+  const invite = async () => {
+    if (!seat) return; // only while seated
+    const link = `${window.location.origin}/?near=${seat}&hall=${hallId}`; // e.g. https://hush-hall.vercel.app/?near=A2&hall=main-reading
+    let ok = false; // copied?
+    try { await navigator.clipboard.writeText(link); ok = true; } catch { // clipboard API blocked (older browsers, http)
+      const ta = document.createElement("textarea"); ta.value = link; ta.setAttribute("readonly", ""); ta.style.position = "fixed"; ta.style.opacity = "0"; // hidden text box
+      document.body.appendChild(ta); ta.select(); ok = document.execCommand("copy"); ta.remove(); // old-style copy
+    }
+    say(ok ? "Link copied!" : `Copy this link: ${link}`); // confirm, or show it to copy by hand
+  };
+
+  // Send a silent nod (at most one a minute to the same person).
+  const sendNod = async (m: Member) => {
+    setCardFor(null); // close the card
+    const last = nodSentAt.current.get(m.id) ?? 0; // when I last nodded at them
+    if (Date.now() - last < 60000) { say(`You nodded at ${m.name} a moment ago.`); return; } // gentle limit
+    if (m.isDemo) { // offline demo students nod back by themselves
+      nodSentAt.current.set(m.id, Date.now()); setNods((n) => n + 1); say(`You nodded at ${m.name}.`); // sent
+      window.setTimeout(() => { setNods((n) => n + 1); say(`${m.name} nodded back.`); }, 1800); // simulated reply
+      return;
+    }
+    const ok = (await presence.nod?.(m.id)) ?? false; // one small broadcast
+    if (!ok) { say("Nods aren’t available just now. Try again in a little while."); return; } // channel not connected (or not switched on yet)
+    nodSentAt.current.set(m.id, Date.now()); setNods((n) => n + 1); // counts toward my receipt
+    say(`You nodded at ${m.name}.`); // quiet confirmation
+  };
+
   // After the nickname step with ?then=: carry on with the button they pressed
   // (start walking, open the wardrobe, or open the desk items), once, then tidy
   // the address bar so a refresh doesn't do it again.
@@ -577,6 +657,8 @@ export default function HallView({ hallId, home = false }: { hallId: string; hom
     setTopic(t); // public topic
     setPlan({ f, b }); // rhythm
     setFocusedMs(0); // fresh sitting
+    setNods(0); // nods count per sitting
+    setNearFrom(null); setNearPick(null); // an invite is used up once I sit
     patchProfile({ focusMin: f, breakMin: b }); // remember rhythm
     if (remember) { setUsualSeat(hallId, at, profile.id); setUsual(at); } // returning seat
     setSitAt(null); // close dialog
@@ -698,6 +780,7 @@ export default function HallView({ hallId, home = false }: { hallId: string; hom
         <div>
           <h1>{hall.name}</h1>
           <div className="rule"><HallRule rule={hall.rule} /> · <span className="occupancy">{occupancy}</span></div>
+          <div className="head-meta"><SprintPill /></div>
         </div>
         <div className="row">
           {!visitor && <span className="toggle">
@@ -732,6 +815,16 @@ export default function HallView({ hallId, home = false }: { hallId: string; hom
         </div>
       </div>
 
+      {/* Invite link: the desk picked next to the friend, with one button to take it */}
+      {nearPick && !seat && (
+        <div className="invite-cue" role="status">
+          <span>Your friend invited you — grab desk {nearPick} next to them.</span>
+          <span className="row" style={{ gap: 6 }}>
+            <button type="button" className="ghost small" onClick={() => { setNearFrom(null); setNearPick(null); }}>Not now</button>
+            <button type="button" className="sage small" onClick={() => { const d = nearPick; setNearFrom(null); setNearPick(null); claimDesk(d); }}>Take desk {nearPick}</button>
+          </span>
+        </div>
+      )}
       {/* Study room status after an accepted request */}
       {room && (room.id ? (
         <RoomPanel room={room as Room} myId={profile.id} onChange={setRoom} say={say} onReport={(m) => setReportFor({ id: m.id, name: m.name, avatar: m.avatar, color: "#e9d8a6", seat: null, topic: "", phase: "idle", phaseEndsAt: null, hideFromRequests: true, lastSeen: Date.now() })} />
@@ -745,7 +838,7 @@ export default function HallView({ hallId, home = false }: { hallId: string; hom
       {/* 3D reading room when WebGL is available and chosen */}
       {view === "3d" && webgl ? (
         <div className="hall3d-wrap">
-          <Hall3D seatMap={seatMap} myId={profile.id} mySeat={seat} reduced={reduced} rain={rain} onPick={onDesk} hoverSeat={forceHover} me={me} walk={seat ? null : walk} walkers={walkersList} onMove={onMove} stick={stick} floor={floor} onGetUp={getUp} quick={quick} nowMs={minute * 60000} />
+          <Hall3D seatMap={seatMap} myId={profile.id} mySeat={seat} reduced={reduced} rain={rain} onPick={onDesk} hoverSeat={forceHover ?? (nearPick && !seat ? nearPick : null)} me={me} walk={seat ? null : walk} walkers={walkersList} onMove={onMove} stick={stick} floor={floor} onGetUp={getUp} quick={quick} nowMs={minute * 60000} />
           {/* Calm frame controls, top-left: walk on foot, and full screen */}
           <div className="frame-ctl">
             {!seat && (walking
@@ -776,6 +869,7 @@ export default function HallView({ hallId, home = false }: { hallId: string; hom
                 <button className="ghost small" onClick={() => setNotesOpen(true)}>Notes</button>
                 <button className="ghost small" onClick={() => setStatsOpen(true)}>Hours</button>
                 <button className="ghost small" onClick={() => setPlanOpen(true)}>Timetable</button>
+                <button className="ghost small" onClick={() => { void invite(); }} title="Copy a link that seats a friend next to you">Invite a friend</button>
                 <button className="ghost small" onClick={() => { setRecapThen(null); setRecapOpen(true); }}>Stand up</button>
                 <button className="ghost small" onClick={() => { setRecapThen("walk"); setRecapOpen(true); }}>Walk around</button>
               </div>
@@ -791,7 +885,7 @@ export default function HallView({ hallId, home = false }: { hallId: string; hom
             <div className="row-label">{r}</div>
             {Array.from({ length: DESKS_PER_ROW }, (_, i) => `${r}${i + 1}`).flatMap((s, i) => {
               const tile = (
-                <Desk key={s} seat={s} occupant={seatMap.get(s) ?? null} isMine={s === seat} isUsual={s === usual && !seat} nowMs={minute * 60000} onClick={() => onDesk(s)} />
+                <Desk key={s} seat={s} occupant={seatMap.get(s) ?? null} isMine={s === seat} isUsual={s === usual && !seat} invited={s === nearPick && !seat} nowMs={minute * 60000} onClick={() => onDesk(s)} />
               ); // one desk
               return i === 2 ? [tile, <div key={`${r}-aisle`} className="aisle" />] : [tile]; // aisle after desk 3
             })}
@@ -818,6 +912,7 @@ export default function HallView({ hallId, home = false }: { hallId: string; hom
               <button className="ghost" onClick={() => setNotesOpen(true)}>Notes</button>
               <button className="ghost" onClick={() => setStatsOpen(true)}>Hours</button>
               <button className="ghost" onClick={() => setPlanOpen(true)}>Timetable</button>
+              <button className="ghost" onClick={() => { void invite(); }} title="Copy a link that seats a friend next to you">Invite a friend</button>
               <button className="ghost" onClick={() => setRecapOpen(true)}>Stand up</button>
             </div>
             <SpotifyPlayer />
@@ -843,7 +938,7 @@ export default function HallView({ hallId, home = false }: { hallId: string; hom
 
       {/* Dialogs */}
       {floorAsk && <FloorDialog defaultTopic={lastFloorTopic || topic} onCancel={() => setFloorAsk(false)} onSit={(t) => { setFloorAsk(false); setLastFloorTopic(t); setFloor(t); }} />}
-      {wardrobe && <WardrobeDialog look={parseLook(profile.look)} hasNeck={HAS_NECK.has(modelFor(profile.id, profile.color, profile.name).file)} onCancel={() => setWardrobe(false)} onSave={dress} />}
+      {wardrobe && <WardrobeDialog look={parseLook(profile.look)} hasNeck={HAS_NECK.has(modelFor(profile.id, profile.color, profile.name).file)} unlocked={unlockedTops(streak ?? { total: 0, streak: 0, best: 0, lastDay: null })} streak={streak} onCancel={() => setWardrobe(false)} onSave={dress} />}
       {notesOpen && <NotesDialog onClose={() => setNotesOpen(false)} />}
       {statsOpen && <StatsDialog liveMinutes={Math.round((focusedMs + (phase === "focus" ? Math.max(0, Math.min(now, phaseEndsAt ?? now) - phaseStart) * speed : 0)) / 60000)} onClose={() => setStatsOpen(false)} />}
       {planOpen && <TimetableDialog onClose={() => setPlanOpen(false)} />}
@@ -866,12 +961,14 @@ export default function HallView({ hallId, home = false }: { hallId: string; hom
           reason={profile.roomsPaused ? "Study rooms are paused on your account for now." : cardFor.hideFromRequests ? `${cardFor.name} isn’t taking study-room requests right now.` : room ? "You’re already in a study room." : "You’re mid-focus. Requests can wait until your break."}
           onRequest={(n) => request(cardFor, n)}
           onBlock={() => block(cardFor)}
+          onNod={() => { void sendNod(cardFor); }}
           onReport={() => { setReportFor(cardFor); setCardFor(null); }}
           onClose={() => setCardFor(null)}
         />
       )}
       {recapOpen && <RecapDialog topic={topic} minutes={Math.round((focusedMs + (phase === "focus" ? Math.max(0, Math.min(now, phaseEndsAt ?? now) - phaseStart) * speed : 0)) / 60000)} onSave={standUp} onBack={() => { setRecapOpen(false); setRecapThen(null); }} />}
-      {seat && phase === "break" && !breakHidden && <BreakCard clock={mmss(left)} compact={view === "3d" && webgl} onSkip={() => startPhase("focus", plan.f)} onHide={() => setBreakHidden(true)} />}
+      {receipt && <FocusReceipt minutes={receipt.minutes} topic={receipt.topic} hallName={hall.name} nods={receipt.nods} note={receipt.note} onDownload={() => downloadReceipt({ minutes: receipt.minutes, topic: receipt.topic, hallName: hall.name, nods: receipt.nods, date: receipt.date })} onClose={() => setReceipt(null)} />}
+      {seat && phase === "break" && !breakHidden && !receipt && <BreakCard clock={mmss(left)} compact={view === "3d" && webgl} onSkip={() => startPhase("focus", plan.f)} onHide={() => setBreakHidden(true)} />}
       {reportFor && <ReportDialog member={reportFor} onCancel={() => setReportFor(null)} onSend={(reason, note) => report(reportFor, reason, note)} />}
       {askGuest && <GuestPrompt desk={askGuest.desk} onCancel={() => setAskGuest(null)} onEntered={entered} />}
       {toast && <div className="toast" role="status">{toast}</div>}

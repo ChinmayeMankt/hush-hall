@@ -14,6 +14,7 @@ interface Props {
   occupant: Member | null; // who sits here, if anyone
   isMine: boolean; // true if this is where I sit
   isUsual: boolean; // true if this is my usual (returning) seat
+  invited?: boolean; // true for the desk suggested by an invite link (?near=)
   nowMs: number; // a slowly ticking "now" (for "sat down X min ago")
   onClick: () => void; // tap handler (sit, or open desk card)
 }
@@ -25,13 +26,13 @@ const STATUS: Record<Member["phase"], string> = {
   idle: "settling in", // seated, timer not started
 };
 
-export default function Desk({ seat, occupant, isMine, isUsual, nowMs, onClick }: Props) {
+export default function Desk({ seat, occupant, isMine, isUsual, invited = false, nowMs, onClick }: Props) {
   // Vacant desk: dashed outline, number plate, gentle hint.
   if (!occupant) {
     return (
-      <button type="button" className={`desk vacant ${isUsual ? "usual" : ""}`} onClick={onClick} aria-label={`Desk ${seat}, vacant`}>
+      <button type="button" className={`desk vacant ${isUsual ? "usual" : ""} ${invited ? "invited" : ""}`} onClick={onClick} aria-label={`Desk ${seat}, vacant${invited ? ", next to your friend" : ""}`}>
         <span className="num">{seat}</span>
-        <span className="hint">{isUsual ? "Your usual desk" : "Vacant · take this seat"}</span>
+        <span className="hint">{invited ? "Next to your friend" : isUsual ? "Your usual desk" : "Vacant · take this seat"}</span>
       </button>
     );
   }
@@ -39,7 +40,7 @@ export default function Desk({ seat, occupant, isMine, isUsual, nowMs, onClick }
   const ago = real ? satAgoLabel(occupant.satDownAt, nowMs) : null; // "sat down X min ago"
   // Occupied desk: avatar, name, live marker (real people only), status lamp, topic card.
   return (
-    <button type="button" className={`desk ${isMine ? "mine" : ""} ${real ? "real" : "companion"}`} onClick={onClick} aria-label={`Desk ${seat}, ${occupant.name} studying ${occupant.topic}`}>
+    <button type="button" className={`desk ${isMine ? "mine" : ""} ${real ? "real" : "companion"} ${invited ? "invited" : ""}`} onClick={onClick} aria-label={`Desk ${seat}, ${occupant.name} studying ${occupant.topic}`}>
       <span className="num">{seat}</span>
       <span className="who">
         <span className="ava" style={{ background: occupant.color }}>{occupant.avatar}</span>

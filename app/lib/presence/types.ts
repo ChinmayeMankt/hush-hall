@@ -80,4 +80,6 @@ export interface PresenceProvider {
   onResponse(cb: (res: JoinResponse) => void): Unsubscribe; // answers to my requests
   block(memberId: string): Promise<void>; // block someone: hide them, drop their requests, leave shared rooms
   walk(state: WalkState | null): void; // announce my position on foot (null = not walking any more)
+  nod?(toId: string): Promise<boolean>; // send a silent nod to someone in this hall (true = delivered to the channel)
+  onNod?(cb: (fromId: string) => void): Unsubscribe; // nods addressed to me
 }

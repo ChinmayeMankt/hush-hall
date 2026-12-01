@@ -9,6 +9,7 @@ import { isRealStudent } from "@/lib/livePresence"; // real people vs scripted c
 import { TOP_LABELS, type Look } from "./three/looks"; // wardrobe choices (no three.js import)
 import { formatStudyHours } from "@/lib/studyStats"; // this-week hours on the card
 import { spotsSummary } from "@/lib/deskKit"; // names of placed desk items
+import { MILESTONES, currentRun, type Streak } from "@/lib/streak"; // quiet focus milestones
 
 // ---- Sit-down dialog: step 2 of the ritual (sit -> topic -> timer -> recap) ----
 export function SitDialog(props: {
@@ -56,6 +57,7 @@ export function DeskCard(props: {
   onRequest: (note: string) => void; // send a join request
   onBlock: () => void; // block this person
   onReport: () => void; // report this person
+  onNod?: () => void; // send a silent nod (real students and demo students only)
   onClose: () => void; // close the card
 }) {
   const [note, setNote] = useState(""); // optional short note
@@ -88,6 +90,8 @@ export function DeskCard(props: {
           {!m.isAmbient && <button type="button" className="ghost small" onClick={props.onReport}>Report</button>}
           {!m.isAmbient && <button type="button" className="ghost small" onClick={props.onBlock}>Block</button>}
           <button type="button" className="ghost" onClick={props.onClose}>Close</button>
+          {/* A nod is a silent hello: no message, nothing to answer */}
+          {props.onNod && !m.isAmbient && <button type="button" className="ghost" onClick={props.onNod} title="A silent hello. No message, no reply needed.">Nod</button>}
           {props.canRequest && !m.isAmbient && <button type="button" className="sage" onClick={() => props.onRequest(note)}>Send request</button>}
         </div>
       </div>
@@ -128,6 +132,36 @@ export function CompanionCard(props: {
           {props.nearby
             ? <button type="button" className="sage" autoFocus onClick={() => props.onSitNearby(props.nearby!)}>Sit at a nearby desk</button>
             : <span className="small muted">Every desk is taken right now.</span>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ---- Focus receipt: shown when a focus block finishes, with a shareable card ----
+export function FocusReceipt(props: {
+  minutes: number; // focused minutes in the block
+  topic: string; // what they studied
+  hallName: string; // current hall
+  nods: number; // silent nods sent + received this sitting
+  note: string | null; // optional quiet line (e.g. a new outfit colour)
+  onDownload: () => void; // save the 1080x1350 PNG
+  onClose: () => void; // carry on to the break
+}) {
+  return (
+    <div className="veil" role="dialog" aria-modal="true" aria-label="Focus block finished">
+      <div className="dialog receipt">
+        <div className="receipt-card">
+          <div className="receipt-brand">Hush Hall</div>
+          <div className="receipt-min">{props.minutes}</div>
+          <div className="receipt-cap">minutes of quiet focus</div>
+          <div className="receipt-topic">{props.topic}</div>
+          <div className="receipt-meta">{props.hallName} · {props.nods} silent nod{props.nods === 1 ? "" : "s"} exchanged</div>
+        </div>
+        {props.note && <p className="small muted" style={{ textAlign: "center" }}>{props.note}</p>}
+        <div className="actions" style={{ justifyContent: "center" }}>
+          <button type="button" className="ghost" onClick={props.onClose}>On to my break</button>
+          <button type="button" className="sage" onClick={props.onDownload}>Download Card</button>
         </div>
       </div>
     </div>
@@ -241,6 +275,8 @@ export function FloorDialog(props: {
 export function WardrobeDialog(props: {
   look: Look; // current choices
   hasNeck: boolean; // my character wears a neck ribbon / tie
+  unlocked: Set<string>; // outfit colours I may pick (earned ones included)
+  streak: Streak | null; // my finished blocks and study-day runs (null while loading)
   onCancel: () => void; // close without changes
   onSave: (look: Look) => void; // keep these
 }) {
@@ -253,8 +289,23 @@ export function WardrobeDialog(props: {
         <p className="muted small">Small changes to your character’s own clothes. Everyone in the hall sees them.</p>
         <label htmlFor="look-top">Outfit colour</label>
         <select id="look-top" value={look.top} onChange={(e) => pick({ top: e.target.value as Look["top"] })}>
-          {(Object.keys(TOP_LABELS) as Look["top"][]).map((k) => <option key={k} value={k}>{TOP_LABELS[k]}</option>)}
+          {(Object.keys(TOP_LABELS) as Look["top"][]).map((k) => {
+            const lock = !props.unlocked.has(k) ? MILESTONES.find((m) => m.top === k) : undefined; // earned colour not reached yet
+            return <option key={k} value={k} disabled={!!lock}>{TOP_LABELS[k]}{lock ? ` (${lock.need.toLowerCase()})` : ""}</option>; // locked ones say how to earn them
+          })}
         </select>
+        {/* Quiet progress: what has been earned so far, no counters shouting */}
+        {props.streak && (
+          <div className="milestones small muted" aria-label="Focus milestones">
+            <div>{props.streak.total} focus block{props.streak.total === 1 ? "" : "s"} finished{currentRun(props.streak) > 1 ? ` · ${currentRun(props.streak)} study days in a row` : ""}</div>
+            <ul>
+              {MILESTONES.map((m) => {
+                const done = m.reached(props.streak!); // earned?
+                return <li key={m.top} className={done ? "done" : ""}><span aria-hidden="true">{done ? "✓" : "○"}</span> {m.label}: {done ? "yours" : m.need.toLowerCase()}</li>;
+              })}
+            </ul>
+          </div>
+        )}
         {props.hasNeck && (
           <label className="toggle" style={{ marginTop: 10 }}>
             <input type="checkbox" checked={look.neck === "on"} onChange={(e) => pick({ neck: e.target.checked ? "on" : "off" })} />

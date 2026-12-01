@@ -21,7 +21,8 @@ type Wire =
   | { kind: "leave"; id: string } // "I left the hall"
   | { kind: "request"; req: JoinRequest } // join request to someone
   | { kind: "response"; res: JoinResponse } // answer to a join request
-  | { kind: "walk"; id: string; w: WalkState | null }; // position on foot (null = stopped walking)
+  | { kind: "walk"; id: string; w: WalkState | null } // position on foot (null = stopped walking)
+  | { kind: "nod"; from: string; to: string }; // a silent nod from one tab to another
 
 // How often each tab re-announces itself, and when a silent tab counts as gone.
 const HEARTBEAT_MS = 3000; // 3 s heartbeat keeps desks fresh
@@ -43,6 +44,7 @@ export class BroadcastPresence implements PresenceProvider {
   private blocked = new Set<string>(); // ids this tab has blocked
   private memberCbs = new Set<(m: Member[]) => void>(); // member list listeners
   private requestCbs = new Set<(r: JoinRequest) => void>(); // incoming request listeners
+  private nodCbs = new Set<(fromId: string) => void>(); // incoming nod listeners
   private responseCbs = new Set<(r: JoinResponse) => void>(); // incoming answer listeners
   private timer: ReturnType<typeof setInterval> | null = null; // heartbeat interval
   private sent: { toId: string; at: number }[] = []; // recent requests, for rate limiting
@@ -135,6 +137,19 @@ export class BroadcastPresence implements PresenceProvider {
   }
 
   // Listen for answers to our requests.
+  // Send a silent nod to another tab in this hall.
+  async nod(toId: string): Promise<boolean> {
+    if (!this.me || !this.channel) return false; // not in a hall
+    this.post({ kind: "nod", from: this.me.id, to: toId }); // one message
+    return true; // BroadcastChannel always delivers to open tabs
+  }
+
+  // Listen for nods addressed to this tab.
+  onNod(cb: (fromId: string) => void): Unsubscribe {
+    this.nodCbs.add(cb); // register
+    return () => { this.nodCbs.delete(cb); }; // unsubscribe handle
+  }
+
   onResponse(cb: (r: JoinResponse) => void): Unsubscribe {
     this.responseCbs.add(cb); // register
     return () => this.responseCbs.delete(cb); // unsubscribe handle
@@ -169,6 +184,9 @@ export class BroadcastPresence implements PresenceProvider {
       if (msg.req.toId !== this.me.id) return; // not for us
       if (this.me.hideFromRequests || this.blocked.has(msg.req.from.id)) return; // silently drop
       this.requestCbs.forEach((cb) => cb(msg.req)); // hand to the UI
+    } else if (msg.kind === "nod") {
+      if (msg.to !== this.me.id || this.blocked.has(msg.from)) return; // not for us, or someone we blocked
+      this.nodCbs.forEach((cb) => cb(msg.from)); // hand to the UI
     } else if (msg.kind === "response") {
       if (msg.res.toId !== this.me.id) return; // not for us
       this.responseCbs.forEach((cb) => cb(msg.res)); // hand to the UI

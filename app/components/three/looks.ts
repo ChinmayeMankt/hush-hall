@@ -15,7 +15,7 @@
 
 // One person's choices.
 export interface Look {
-  top: "orig" | "blue" | "sage"; // outfit colour
+  top: "orig" | "blue" | "sage" | "amber" | "dusk" | "night"; // outfit colour (the last three are earned: lib/streak.ts)
   neck: "on" | "off"; // neck accessory (ribbon / tie) where the character has one
   shoes: "on" | "off"; // shoes on, or shoes and socks off (barefoot)
 }
@@ -24,10 +24,10 @@ export interface Look {
 export const DEFAULT_LOOK: Look = { top: "orig", neck: "on", shoes: "on" }; // originals
 
 // Outfit tints, multiplied over the cloth texture (null = untouched).
-export const TOP_TINTS: Record<Look["top"], string | null> = { orig: null, blue: "#a3b0d6", sage: "#aec4ad" }; // gentle, library-appropriate
+export const TOP_TINTS: Record<Look["top"], string | null> = { orig: null, blue: "#a3b0d6", sage: "#aec4ad", amber: "#e3c592", dusk: "#c4b5d8", night: "#94a4c6" }; // gentle, library-appropriate (amber/dusk/night are unlocked by finished focus blocks and study-day runs)
 
 // Labels for the settings (calm wording).
-export const TOP_LABELS: Record<Look["top"], string> = { orig: "Original", blue: "Soft blue", sage: "Sage" }; // shown in the wardrobe
+export const TOP_LABELS: Record<Look["top"], string> = { orig: "Original", blue: "Soft blue", sage: "Sage", amber: "Lamp amber", dusk: "Dusk lilac", night: "Night blue" }; // shown in the wardrobe
 
 // Characters that wear a neck accessory (from the model files' material list).
 export const HAS_NECK = new Set(["sendagaya_shibu.vrm", "sendagaya_shino.vrm", "sakurada_fumiriya.vrm"]); // ribbon / tie
@@ -58,7 +58,7 @@ export function parseLook(s?: string | null): Look {
   const out: Look = { ...DEFAULT_LOOK }; // start from the originals
   for (const part of (s ?? "").split(";")) { // each key=value
     const [k, v] = part.split("="); // split
-    if (k === "top" && (v === "orig" || v === "blue" || v === "sage")) out.top = v; // known colour
+    if (k === "top" && (v === "orig" || v === "blue" || v === "sage" || v === "amber" || v === "dusk" || v === "night")) out.top = v; // known colour
     if (k === "neck" && (v === "on" || v === "off")) out.neck = v; // known toggle
     if (k === "shoes" && (v === "on" || v === "off")) out.shoes = v; // known toggle
   }
