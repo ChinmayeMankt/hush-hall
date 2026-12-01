@@ -43,11 +43,12 @@ export default function Desk({ seat, occupant, isMine, isUsual, nowMs, onClick }
       <span className="num">{seat}</span>
       <span className="who">
         <span className="ava" style={{ background: occupant.color }}>{occupant.avatar}</span>
-        {isMine ? "You" : occupant.name}
-        {real ? <span className="live-dot" title="Real student, here now" aria-label="live" /> : <span className="companion-tag">companion</span>}
+        {/* Name shrinks with an ellipsis so the badge never runs into the desk number */}
+        <span className="who-name" title={isMine ? "You" : occupant.name}>{isMine ? "You" : occupant.name}</span>
+        {real ? <span className="live-dot" title="Real student, here now" aria-label="live" /> : <span className="companion-tag" title="AI companion, not a real person">companion</span>}
       </span>
       <span className="state"><span className={`lamp ${occupant.phase}`} />{STATUS[occupant.phase]}</span>
-      <span className="topic" title={occupant.topic}>{occupant.topic || "…"}</span>
+      <span className="topic" title={occupant.topic || undefined}>{occupant.topic || "…"}</span>
       {ago && <span className="sat-ago">{ago}</span>}
       {typeof occupant.weekMinutes === "number" && occupant.weekMinutes > 0 && <span className="small muted">{formatStudyHours(occupant.weekMinutes)} this week</span>}
       {spotsSummary(occupant.deskKit) && <span className="small muted" title="On this desk">{spotsSummary(occupant.deskKit)}</span>}

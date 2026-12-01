@@ -285,3 +285,29 @@ button.note-open { display: block; width: 100%; text-align: left; background: no
 .guest-avatars .avatar-pick { width: 34px; height: 34px; font-size: 1.05rem; } /* smaller picks in the prompt */
 .guest-adult { margin-top: 12px; align-items: flex-start; line-height: 1.35; } /* the one 18+ box */
 .guest-adult input { margin-top: 3px; } /* line the box up with the first line of text */
+
+/* ---- UX pass: desk badges, tooltips, welcome line, companion card ---- */
+.desk .who { min-width: 0; padding-right: 26px; } /* leave room for the desk number plate in the top-right corner */
+.desk .who .ava { flex-shrink: 0; } /* the avatar never squashes */
+.desk .who-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } /* long names get an ellipsis instead of pushing the badge out */
+.desk .companion-tag { flex-shrink: 0; margin-left: 2px; white-space: nowrap; max-width: 100%; } /* the dashed pill stays whole and inside the card */
+.desk .topic { max-width: 100%; } /* the topic card never pokes past the desk edge */
+@media (max-width: 720px) { .desk .companion-tag { font-size: 0.56rem; padding: 0 4px; } } /* narrow phones: slightly smaller pill, still readable */
+
+.tip { position: relative; cursor: help; border-bottom: 1px dotted currentColor; outline: none; } /* words with a short explanation */
+.tip:focus-visible { box-shadow: 0 0 0 2px var(--sage-soft); border-radius: 3px; } /* visible keyboard focus */
+.tip-bubble { position: absolute; left: 0; top: calc(100% + 6px); z-index: 45; width: max-content; max-width: 260px; padding: 6px 10px; border-radius: 8px; background: #fffdf3; color: var(--ink); border: 1px solid var(--line); box-shadow: var(--shadow); font-size: 0.78rem; font-style: normal; line-height: 1.35; white-space: normal; opacity: 0; visibility: hidden; transition: opacity 0.15s ease; pointer-events: none; } /* paper bubble below the word */
+.tip:hover .tip-bubble, .tip:focus .tip-bubble, .tip:focus-within .tip-bubble { opacity: 1; visibility: visible; } /* show on hover or keyboard focus */
+@media (prefers-reduced-motion: reduce) { .tip-bubble { transition: none; } } /* no fade when the OS asks for stillness */
+
+.welcome-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; margin-bottom: 12px; background: var(--amber-soft); border: 1px solid #e4cf9e; border-radius: var(--radius); font-size: 0.92rem; } /* one warm line for first-time visitors */
+.welcome-banner button { flex-shrink: 0; } /* "Got it" never wraps under the text */
+
+.companion-ava { font-size: 2rem; border-radius: 50%; width: 52px; height: 52px; display: grid; place-items: center; flex-shrink: 0; } /* avatar on its lamp colour */
+.companion-topic { margin: 14px 0 6px; padding: 8px 10px; background: #fffdf8; border: 1px solid var(--line); border-radius: 8px; overflow-wrap: anywhere; } /* the full topic, wrapped */
+
+.guest-legal { margin: 10px 0 0; } /* one line under the main button: 18+, house rules, privacy */
+.icon-btn { display: inline-grid; place-items: center; width: 40px; min-width: 40px; height: 40px; padding: 0; } /* square icon button next to an input */
+.icon-btn svg { width: 20px; height: 20px; } /* crisp at any zoom */
+.voice-adult { margin: 6px 0 8px; } /* 18+ line in the voice consent step */
+.hall-root.is-fs .welcome-banner { display: none; } /* full screen: only the scene */

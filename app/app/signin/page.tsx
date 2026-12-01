@@ -82,7 +82,7 @@ export default function SignIn() {
           <input id="email" type="email" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" />
           {stage === "error" && <p className="small muted">That didn’t send. Check the address and try again in a minute.</p>}
           <div className="actions"><button type="submit" className="sage" disabled={stage === "sending" || !email.includes("@")}>{stage === "sending" ? "Sending…" : "Send my link"}</button></div>
-          <p className="small muted">Hush Hall is for people aged 18 and over. <a href="/rules">House rules</a> · <a href="/privacy">Privacy policy</a></p>
+          <p className="small muted">Hush Hall is for people aged 18 and over. A new account confirms this with your date of birth on the next step (it is checked, never stored). <a href="/rules">House rules</a> · <a href="/privacy">Privacy policy</a></p>
           <p className="small muted">No account? You don’t need one. <a href="/">Take a desk with just a nickname</a>.</p>
         </form>
       )}

@@ -8,7 +8,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"; // React hooks
 import Desk from "./Desk"; // one desk tile
 import { ambientMembers, ambientTarget } from "@/lib/ambientStudents"; // labeled, scripted study companions
-import { BreakCard, DeskCard, RecapDialog, SitDialog, FloorDialog, WardrobeDialog } from "./Dialogs"; // paper dialogs
+import { BreakCard, CompanionCard, DeskCard, RecapDialog, SitDialog, FloorDialog, WardrobeDialog } from "./Dialogs"; // paper dialogs
+import { Tip } from "./Tip"; // short hover/focus explanations
+import { WelcomeBanner } from "./WelcomeBanner"; // one dismissible line for first-time visitors
+import { nearestFreeDesk } from "@/lib/nearDesk"; // closest vacant desk to another desk
 import { NotesDialog } from "./NotesDialog"; // private desk notes
 import { StatsDialog } from "./StatsDialog"; // today / this-week hours
 import { TimetableDialog } from "./TimetableDialog"; // private weekly plan
@@ -91,6 +94,7 @@ export default function HallView({ hallId, home = false }: { hallId: string; hom
   // ---- dialogs & notes ----
   const [sitAt, setSitAt] = useState<string | null>(null); // desk whose sit dialog is open
   const [cardFor, setCardFor] = useState<Member | null>(null); // desk card being viewed
+  const [companionFor, setCompanionFor] = useState<Member | null>(null); // AI companion card being viewed
   const [recapOpen, setRecapOpen] = useState(false); // recap dialog
   const [breakHidden, setBreakHidden] = useState(false); // user dismissed the break card
   const [inbox, setInbox] = useState<JoinRequest[]>([]); // requests shown now
@@ -529,17 +533,20 @@ export default function HallView({ hallId, home = false }: { hallId: string; hom
     window.history.replaceState(null, "", window.location.pathname); // drop ?then= from the address
   }, [wantThen, profile, visitor, seat]);
 
-  // Tap on a desk: sit if vacant and I am standing; open desk card if occupied.
+  // Take a desk that is free (or held by a companion, who makes way): visitors get the nickname step first.
+  const claimDesk = (s: string) => {
+    if (needName(s)) return; // visitors: this desk is theirs after the nickname step
+    if (seat) { say("You already have a desk. Stand up first to move."); return; } // one desk at a time
+    setSitAt(s); // open the sit step (topic, then the timer)
+  };
+
+  // Tap on a desk: sit if vacant; a companion's desk shows who they are; someone else's desk opens their card.
   const onDesk = (s: string) => {
     const who = seatMap.get(s); // occupant
-    if (needName(!who || who.isAmbient ? s : null)) return; // visitors: a free desk (or a companion's) is theirs after the nickname step
-    if (!who) {
-      if (seat) { say("You already have a desk. Stand up first to move."); return; } // one desk at a time
-      setSitAt(s); // open sit dialog
-    } else if (who.isAmbient) {
-      if (seat) { say("You already have a desk. Stand up first to move."); return; } // one desk at a time
-      setSitAt(s); // an ambient student gives up their desk to a real person
-    } else if (who.id !== profile?.id) setCardFor(who); // look at someone else's desk
+    if (who?.isAmbient) { setCompanionFor(who); return; } // AI companion: name, badge, topic, and a nearby free desk (visitors too)
+    if (needName(!who ? s : null)) return; // visitors: a free desk is theirs after the nickname step
+    if (!who) claimDesk(s); // vacant: sit here
+    else if (who.id !== profile?.id) setCardFor(who); // look at someone else's desk
   };
 
   // Stand up from the floor (button, G, or trying to walk); the walk carries on from there.
@@ -669,8 +676,14 @@ export default function HallView({ hallId, home = false }: { hallId: string; hom
   const left = phaseEndsAt ? phaseEndsAt - now : 0; // real ms left in phase
   const total = phaseEndsAt ? phaseEndsAt - phaseStart : 1; // real ms in phase
   const pct = phaseEndsAt ? Math.min(100, Math.max(0, ((now - phaseStart) / total) * 100)) : 0; // progress %
-  const ambientCount = [...seatMap.values()].filter((m) => m.isAmbient).length; // scripted company on screen
-  const liveCount = seatMap.size - ambientCount; // real desks in use (incl. me); ambient students never count
+  const realCount = [...seatMap.values()].filter((m) => isRealStudent(m)).length; // real people at desks (me included); companions never count
+  const companionCount = seatMap.size - realCount; // AI companions (and offline demo students) at desks
+  const openDesks = ROWS.length * DESKS_PER_ROW - seatMap.size; // desks nobody is sitting at
+  const aiLabel = `${companionCount} AI companion${companionCount === 1 ? "" : "s"}`; // "8 AI companions"
+  const occupancy = realCount === 0 // nobody real seated yet: welcoming, still honest
+    ? ["Quiet hall", companionCount > 0 ? `${aiLabel} studying along` : "", `${openDesks} open desk${openDesks === 1 ? "" : "s"}`].filter(Boolean).join(" · ") // e.g. "Quiet hall · 8 AI companions studying along · 16 open desks"
+    : `${realCount} studying${companionCount > 0 ? ` · ${aiLabel}` : ""}`; // e.g. "3 studying · 8 AI companions"
+  const nearbyForCompanion = companionFor?.seat ? nearestFreeDesk(companionFor.seat, (s) => !seatMap.has(s)) : null; // closest truly empty desk to the companion
   const walking = !!walk && !seat; // on foot now
   const canFs = typeof document !== "undefined" && !!document.fullscreenEnabled; // browser allows full screen (not iPhone Safari)
   const hint3d = `Tap a free desk to sit, or someone’s desk to see their topic.${hasSupabase ? "" : " Demo: open another tab to see live presence."}`; // shorter line over the 3D scene
@@ -678,11 +691,13 @@ export default function HallView({ hallId, home = false }: { hallId: string; hom
 
   return (
     <div className={`hall-root ${fs ? "is-fs" : ""}`} ref={rootRef}>
+      {/* First visit only: one line on what to do here (dismissed for good once closed) */}
+      <WelcomeBanner />
       {/* Hall header: name, rule, privacy toggle, hop to another hall */}
       <div className="hall-head">
         <div>
           <h1>{hall.name}</h1>
-          <div className="rule">{hall.rule} · {liveCount} of {ROWS.length * DESKS_PER_ROW} desks taken{ambientCount > 0 && <span className="muted small"> · {ambientCount} quiet companion{ambientCount === 1 ? "" : "s"}, not real people</span>}</div>
+          <div className="rule"><HallRule rule={hall.rule} /> · <span className="occupancy">{occupancy}</span></div>
         </div>
         <div className="row">
           {!visitor && <span className="toggle">
@@ -701,9 +716,9 @@ export default function HallView({ hallId, home = false }: { hallId: string; hom
               {AMBIENT_OPTIONS.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
             </select>
           </span>
-          <span className="toggle" title="Quiet sounds when a real student sits, stands, takes a break or turns a page. Companions never make a sound.">
-            <input type="checkbox" checked={presenceSound} onChange={(e) => { setPresenceSound(e.target.checked); savePresenceSoundsEnabled(e.target.checked); }} />
-            Presence sounds
+          <span className="toggle">
+            <input type="checkbox" aria-label="Presence sounds" checked={presenceSound} onChange={(e) => { setPresenceSound(e.target.checked); savePresenceSoundsEnabled(e.target.checked); }} />
+            <Tip text="Soft sounds when a real student sits, stands, takes a break or turns a page. AI companions never make a sound.">Presence sounds</Tip>
           </span>
           {webgl && (
             <button className="ghost small" onClick={() => chooseView(view === "3d" ? "2d" : "3d")}>{view === "3d" ? "Simple view" : "3D hall"}</button>
@@ -835,6 +850,15 @@ export default function HallView({ hallId, home = false }: { hallId: string; hom
       {kitOpen && <DeskKitDialog key={kit ? "ready" : "loading"} kit={kit} fresh={fresh} onSave={saveKit} onClose={() => setKitOpen(false)} />}
       {unlocked && !seat && !kitOpen && <UnlockNote items={unlocked} onPlace={() => { void placeNew(); }} onLater={() => setUnlocked(null)} />}
       {sitAt && <SitDialog seat={sitAt} defaultFocus={plan.f} defaultBreak={plan.b} onCancel={() => setSitAt(null)} onSit={sit} />}
+      {companionFor && (
+        <CompanionCard
+          member={companionFor}
+          nearby={nearbyForCompanion}
+          onSitNearby={(d) => { setCompanionFor(null); claimDesk(d); }}
+          onTakeThis={() => { const s = companionFor.seat; setCompanionFor(null); if (s) claimDesk(s); }}
+          onClose={() => setCompanionFor(null)}
+        />
+      )}
       {cardFor && (
         <DeskCard
           member={cardFor}
@@ -852,6 +876,19 @@ export default function HallView({ hallId, home = false }: { hallId: string; hom
       {askGuest && <GuestPrompt desk={askGuest.desk} onCancel={() => setAskGuest(null)} onEntered={entered} />}
       {toast && <div className="toast" role="status">{toast}</div>}
     </div>
+  );
+}
+
+// The hall's house rule, with a short explanation on the words "Nods only".
+function HallRule({ rule }: { rule: string }) {
+  const i = rule.indexOf("Nods only"); // where the phrase starts, if this hall has it
+  if (i < 0) return <>{rule}</>; // other halls: plain text
+  return (
+    <>
+      {rule.slice(0, i)}
+      <Tip text="No chat in the hall. A nod is a silent hello between desks, no reply needed.">Nods only</Tip>
+      {rule.slice(i + "Nods only".length)}
+    </>
   );
 }
 

@@ -33,6 +33,7 @@ function SpeakingBars() {
 
 export default function VoicePanel({ roomId, names }: { roomId: string; names: Record<string, string> }) {
   const [stage, setStage] = useState<Stage>("off"); // where we are
+  const [adultOk, setAdultOk] = useState(false); // 18+ box in the voice consent step (not pre-ticked)
   const [talking, setTalking] = useState(false); // my mic is open right now
   const [openMic, setOpenMic] = useState(false); // open-mic mode (opt-in)
   const [speakers, setSpeakers] = useState<string[]>([]); // identities speaking now
@@ -99,9 +100,14 @@ export default function VoicePanel({ roomId, names }: { roomId: string; names: R
     <div className="voice-consent">
       <p><b>Before you join voice:</b> your voice is heard live by the people in this room. It is never recorded.</p>
       <p className="small muted">You join muted. Hold the Talk button (or the space bar) to speak. Your browser will ask for the microphone the first time you talk.</p>
+      {/* Live voice is the one place people hear each other, so 18+ is confirmed here on purpose */}
+      <label className="toggle voice-adult">
+        <input type="checkbox" checked={adultOk} onChange={(e) => setAdultOk(e.target.checked)} />
+        <span>I’m 18 or older and will follow the <a href="/rules" target="_blank">house rules</a> on voice.</span>
+      </label>
       <div className="row" style={{ gap: 8 }}>
         <button className="ghost small" onClick={() => setStage("off")}>Not now</button>
-        <button className="sage small" onClick={connect}>I understand, join muted</button>
+        <button className="sage small" onClick={connect} disabled={!adultOk}>I understand, join muted</button>
       </div>
     </div>
   );

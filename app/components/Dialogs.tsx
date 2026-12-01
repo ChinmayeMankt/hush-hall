@@ -95,6 +95,45 @@ export function DeskCard(props: {
   );
 }
 
+// ---- Companion card: tapping an AI companion's desk ----
+// Companions are scripted company, so there is nothing to request or report.
+// The card says plainly what they are and offers the nearest free desk instead.
+const FOCUS_WORDS: Record<Member["phase"], string> = { focus: "Focusing", break: "On a short break", idle: "Settling in" }; // plain focus state
+
+export function CompanionCard(props: {
+  member: Member; // the companion
+  nearby: string | null; // closest vacant desk, or null if the hall is full
+  onSitNearby: (desk: string) => void; // open the sit step for that desk
+  onTakeThis: () => void; // take the companion's own desk (they make way)
+  onClose: () => void; // close the card
+}) {
+  const m = props.member; // shorthand
+  return (
+    <div className="veil" role="dialog" aria-modal="true" aria-label={`${m.name}, AI companion`} onClick={props.onClose}>
+      <div className="dialog companion-card" onClick={(e) => e.stopPropagation()}>
+        <div className="row">
+          {/* Avatar on its lamp colour, same as on the desk */}
+          <span className="companion-ava" style={{ background: m.color }} aria-hidden="true">{m.avatar}</span>
+          <div style={{ minWidth: 0 }}>
+            <h2 style={{ margin: 0 }}>{m.name} <span className="ambient-tag">AI companion</span></h2>
+            <div className="muted small">{FOCUS_WORDS[m.phase]}{m.seat ? ` · desk ${m.seat}` : ""}</div>
+          </div>
+        </div>
+        {/* Full topic, never cut short here */}
+        <p className="companion-topic"><span className="muted small">Studying</span><br />{m.topic || "Quiet reading"}</p>
+        <p className="muted small">Not a real person. Companions keep a quiet hall company and give up their desk as soon as someone wants it.</p>
+        <div className="actions">
+          <button type="button" className="ghost" onClick={props.onClose}>Close</button>
+          {m.seat && <button type="button" className="ghost" onClick={props.onTakeThis}>Take desk {m.seat} instead</button>}
+          {props.nearby
+            ? <button type="button" className="sage" autoFocus onClick={() => props.onSitNearby(props.nearby!)}>Sit at a nearby desk</button>
+            : <span className="small muted">Every desk is taken right now.</span>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ---- Recap: last step of the ritual, shown when standing up ----
 export function RecapDialog(props: {
   topic: string; // what they studied
