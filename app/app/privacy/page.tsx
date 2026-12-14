@@ -61,7 +61,7 @@ export default function Privacy() {
       <p>We would share information with authorities only if the law requires it.</p>
 
       <h2>On your device</h2>
-      <p>Your browser (or the Android app, which uses your browser) stores your sign-in session so you stay signed in, and (if you use it) a Spotify link you paste for music at your desk. That link stays on your device; we don’t receive your Spotify account. We don’t use advertising or tracking cookies.</p>
+      <p>Your browser (or the Android app, which uses your browser) stores your sign-in session so you stay signed in, and (if you use it) a Spotify or YouTube link you paste for music at your desk. That link stays on your device; we don’t receive your Spotify or YouTube account. We don’t use advertising or tracking cookies.</p>
 
       <h2>How long we keep it</h2>
       <p>We keep your account data for as long as you have an account. Walking positions stop showing after about 20 seconds without an update. When you delete your account, your data is deleted straight away, as described below.</p>
